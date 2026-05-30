@@ -1,0 +1,19 @@
+# Environment
+.env
+
+# Virtual environment
+.venv/
+venv/
+
+# Logs
+logs/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# macOS
+.DS_Store

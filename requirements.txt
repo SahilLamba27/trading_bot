@@ -1,0 +1,25 @@
+# Core dependencies — trading bot
+# Install with: pip install -r requirements.txt
+
+# Alpaca broker SDK (newer alpaca-py, NOT deprecated alpaca-trade-api)
+alpaca-py>=0.20.0
+
+# Data manipulation
+pandas>=2.0.0
+numpy>=1.26.0
+
+# Lightweight scheduler
+schedule>=1.2.0
+
+# Env-file loading
+python-dotenv>=1.0.0
+
+# HTTP calls (used directly for multi-leg orders and options snapshots)
+requests>=2.31.0
+
+# Structured logging
+loguru>=0.7.0
+
+# Testing
+pytest>=8.0.0
+pytest-mock>=3.12.0
