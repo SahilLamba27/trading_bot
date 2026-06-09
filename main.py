@@ -38,6 +38,7 @@ _noon_signal_done: bool = False
 _opening_range: OpeningRange | None = None
 _starting_equity: float = 0.0
 _running: bool = True
+_session_date: date = date.min  # tracks which calendar day the session is for
 
 _MODE = "[PAPER]" if not config.LIVE_TRADING else "[LIVE]"
 
@@ -74,9 +75,17 @@ def _is_between(start: str, end: str) -> bool:
 
 
 def _init_session() -> None:
-    """Initialise broker and risk manager for the trading day."""
+    """Initialise broker and risk manager for the trading day.
+
+    Safe to call multiple times — resets state only when the calendar date has changed.
+    """
     global broker, risk, _starting_equity, _already_traded_today
     global _morning_signal_done, _noon_signal_done, _active_spread, _opening_range
+    global _session_date
+
+    today = date.today()
+    if today == _session_date:
+        return  # already initialised for this day
 
     broker = AlpacaBroker()
     equity = broker.get_equity()
@@ -88,9 +97,10 @@ def _init_session() -> None:
     _noon_signal_done = False
     _active_spread = None
     _opening_range = None
+    _session_date = today
 
     logger.info(
-        f"Session initialised {_MODE}: date={date.today()} "
+        f"Session initialised {_MODE}: date={today} "
         f"starting_equity=${equity:,.2f}"
     )
 
@@ -111,10 +121,9 @@ def _build_opening_range() -> OpeningRange | None:
 
     now_et = _now_et()
     start = now_et.replace(hour=9, minute=30, second=0, microsecond=0)
-    end = now_et.replace(hour=9, minute=45, second=0, microsecond=0)
 
     try:
-        raw = broker.get_bars(config.UNDERLYING, start=start, end=end)
+        raw = broker.get_bars(config.UNDERLYING, start=start)
         if not raw:
             logger.warning("_build_opening_range: no bars returned for 09:30–09:45")
             return None
@@ -160,7 +169,7 @@ def _evaluate_and_trade(label: str) -> None:
         # Fetch all intraday bars for VWAP
         now_et = _now_et()
         session_start = now_et.replace(hour=9, minute=30, second=0, microsecond=0)
-        raw_bars = broker.get_bars(config.UNDERLYING, start=session_start, end=now_et)
+        raw_bars = broker.get_bars(config.UNDERLYING, start=session_start)
         if not raw_bars:
             logger.warning(f"{label}: no intraday bars available — no trade")
             return
@@ -293,6 +302,7 @@ def job_morning_signal() -> None:
     global _morning_signal_done
     if not _is_time("09:45"):
         return
+    _init_session()  # resets flags if date has changed
     if _morning_signal_done:
         return
     _morning_signal_done = True
@@ -304,6 +314,7 @@ def job_noon_signal() -> None:
     global _noon_signal_done
     if not _is_time("12:00"):
         return
+    _init_session()  # resets flags if date has changed
     if _noon_signal_done:
         return
     _noon_signal_done = True

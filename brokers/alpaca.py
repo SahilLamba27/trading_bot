@@ -9,6 +9,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 import requests as http_requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from loguru import logger
 
 import config
@@ -17,6 +19,7 @@ import config
 # Conditional SDK imports — alpaca-py must be installed
 # ---------------------------------------------------------------------------
 try:
+    from alpaca.data.enums import DataFeed
     from alpaca.data.historical import StockHistoricalDataClient
     from alpaca.data.requests import StockBarsRequest
     from alpaca.data.timeframe import TimeFrame
@@ -116,6 +119,17 @@ class AlpacaBroker:
             "APCA-API-KEY-ID": config.ALPACA_API_KEY,
             "APCA-API-SECRET-KEY": config.ALPACA_SECRET_KEY,
         }
+        _retry = Retry(
+            total=3,
+            backoff_factor=1,          # waits 1s, 2s, 4s between attempts
+            status_forcelist=[429, 500, 502, 503, 504],
+            allowed_methods=["GET", "POST"],
+            raise_on_status=False,
+        )
+        self._session = http_requests.Session()
+        self._session.headers.update(self._headers)
+        self._session.mount("https://", HTTPAdapter(max_retries=_retry))
+        self._session.mount("http://", HTTPAdapter(max_retries=_retry))
         logger.info(f"AlpacaBroker initialised {_MODE} — base_url={base_url}")
 
     # ------------------------------------------------------------------
@@ -161,10 +175,13 @@ class AlpacaBroker:
         if start is None:
             start = now_et.replace(hour=9, minute=30, second=0, microsecond=0)
         if end is None:
-            end = now_et
+            # SIP feed rejects end times within 15 min of now; subtract 16 min as a buffer
+            end = now_et - timedelta(minutes=16)
 
         try:
             # Only apply IEX feed override for intraday bars — daily bars ignore it
+            _feed_str = config.ALPACA_DATA_FEED.lower()
+            _feed = DataFeed.IEX if _feed_str == "iex" else DataFeed.SIP
             req_kwargs: dict = dict(
                 symbol_or_symbols=symbol,
                 timeframe=timeframe,
@@ -172,7 +189,7 @@ class AlpacaBroker:
                 end=end,
             )
             if timeframe == TimeFrame.Minute:
-                req_kwargs["feed"] = config.ALPACA_DATA_FEED
+                req_kwargs["feed"] = _feed
             req = StockBarsRequest(**req_kwargs)
             response = self._data.get_stock_bars(req)
             try:
@@ -286,7 +303,7 @@ class AlpacaBroker:
         params = {"symbols": ",".join(symbols)}
         try:
             time.sleep(config.API_POLL_SLEEP)
-            resp = http_requests.get(url, headers=self._headers, params=params, timeout=15)
+            resp = self._session.get(url, params=params, timeout=15)
             resp.raise_for_status()
             data = resp.json()
             return data.get("snapshots", {})
@@ -298,7 +315,7 @@ class AlpacaBroker:
         """Return the most recent trade price for *symbol*."""
         url = f"{config.ALPACA_DATA_URL}/v2/stocks/{symbol}/trades/latest"
         try:
-            resp = http_requests.get(url, headers=self._headers, timeout=10)
+            resp = self._session.get(url, timeout=10)
             resp.raise_for_status()
             return float(resp.json()["trade"]["p"])
         except (http_requests.RequestException, KeyError) as exc:
@@ -354,7 +371,7 @@ class AlpacaBroker:
 
         url = f"{self._base_url}/v2/orders"
         try:
-            resp = http_requests.post(url, json=payload, headers=self._headers, timeout=15)
+            resp = self._session.post(url, json=payload, timeout=15)
             resp.raise_for_status()
             order_id: str = resp.json()["id"]
             logger.info(f"{prefix} Order placed: order_id={order_id}")
